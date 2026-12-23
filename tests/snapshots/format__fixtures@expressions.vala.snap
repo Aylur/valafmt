@@ -1,6 +1,6 @@
 ---
 source: tests/format.rs
-assertion_line: 20
+assertion_line: 25
 expression: out
 input_file: tests/cases/expressions.vala
 ---
@@ -34,4 +34,27 @@ void exprs() {
     var tp = typeof(Widget);
     var sz = sizeof(int);
     var g2 = global::Posix.getpid();
+}
+
+int return_binary() {
+    return (
+        base_score + best + unmatched_letter_penalty * (str_chars.length - pattern_chars.length) + x
+    );
+    return (
+        base_score +
+        best +
+        some_long_operand_name * (str_chars.length - pattern_chars.length) +
+        another_operand +
+        yet_another
+    );
+    return (base_score + best);
+    return (
+        base_score + best + unmatched_letter_penalty * (str_chars.length - pattern_chars.length)
+    );
+    throw (
+        new_error_value_with_a_long_name +
+        some_other_rather_long_operand_name +
+        third_operand +
+        fourth
+    );
 }

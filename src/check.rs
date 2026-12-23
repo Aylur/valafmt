@@ -50,11 +50,12 @@ enum Item {
 
 fn significant_stream(tokens: &[Token]) -> Vec<Item> {
     let mut out = Vec::new();
+    let skip = return_arg_parens(tokens);
     for (i, t) in tokens.iter().enumerate() {
         for tr in &t.leading {
             push_trivia(&mut out, tr.kind, &tr.text);
         }
-        if t.kind != TokenKind::Eof && !is_inert_trailing_comma(tokens, i) {
+        if t.kind != TokenKind::Eof && !is_inert_trailing_comma(tokens, i) && !skip.contains(&i) {
             if t.kind == TokenKind::QuestionDot {
                 // `? .` in the input fuses to `?.` in the output; compare
                 // both spellings as the two-token form.
@@ -69,6 +70,41 @@ fn significant_stream(tokens: &[Token]) -> Vec<Item> {
         }
     }
     out
+}
+
+/// Indices of parens wrapping a whole `return`/`throw` argument, which the
+/// formatter may add (see `stmt::return_arg_doc`).
+fn return_arg_parens(tokens: &[Token]) -> Vec<usize> {
+    use crate::lexer::token::Keyword;
+    let mut skip = Vec::new();
+    for i in 1..tokens.len() {
+        if tokens[i].kind != TokenKind::LParen
+            || !matches!(
+                tokens[i - 1].kind,
+                TokenKind::Kw(Keyword::Return | Keyword::Throw)
+            )
+        {
+            continue;
+        }
+        let mut depth = 0usize;
+        for (j, t) in tokens.iter().enumerate().skip(i) {
+            match t.kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if tokens.get(j + 1).map(|t| t.kind) == Some(TokenKind::Semicolon) {
+                            skip.push(i);
+                            skip.push(j);
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    skip
 }
 
 /// A comma immediately preceding a closing bracket/brace/paren is

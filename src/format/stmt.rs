@@ -49,6 +49,27 @@ fn paren_cond(l: &Token, e: &Expr, r: &Token) -> Doc {
     ]))
 }
 
+/// A binary `return`/`throw` argument that doesn't fit is wrapped in parens
+/// and indented, as in Prettier. Parens already present in the source are
+/// kept even when flat; synthesized ones only appear when broken (check.rs
+/// treats both as equivalent).
+fn return_arg_doc(e: &Expr) -> Doc {
+    match e {
+        Expr::Binary { .. } => doc::group(doc::concat(vec![
+            doc::if_break(doc::text("("), doc::nil()),
+            doc::indent(doc::concat(vec![doc::softline(), expr_doc(e)])),
+            doc::softline(),
+            doc::if_break(doc::text(")"), doc::nil()),
+        ])),
+        Expr::Paren {
+            l_paren,
+            expr,
+            r_paren,
+        } if matches!(**expr, Expr::Binary { .. }) => paren_cond(l_paren, expr, r_paren),
+        _ => expr_doc(e),
+    }
+}
+
 /// A control-flow header (`if (...)`, `while (...)`, ...) followed by its
 /// body: ` { ... }` for blocks, otherwise the statement inline when the whole
 /// thing fits, indented on its own line when it doesn't. Header and body
@@ -131,7 +152,7 @@ pub fn stmt_doc(s: &Stmt) -> Doc {
             let mut out = vec![tok(kw)];
             if let Some(e) = expr {
                 out.push(sp());
-                out.push(expr_doc(e));
+                out.push(return_arg_doc(e));
             }
             out.push(tok(semicolon));
             doc::concat(out)
@@ -140,7 +161,7 @@ pub fn stmt_doc(s: &Stmt) -> Doc {
             kw,
             expr,
             semicolon,
-        } => doc::concat(vec![tok(kw), sp(), expr_doc(expr), tok(semicolon)]),
+        } => doc::concat(vec![tok(kw), sp(), return_arg_doc(expr), tok(semicolon)]),
         Stmt::Try(t) => try_doc(t),
         Stmt::Lock(l) => {
             let mut out = vec![
