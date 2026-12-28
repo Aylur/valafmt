@@ -43,6 +43,7 @@ const CONTEXTUAL: &[Keyword] = &[
     Kw::Default,
     Kw::Params,
     Kw::Global,
+    Kw::Partial,
 ];
 
 impl Parser {
