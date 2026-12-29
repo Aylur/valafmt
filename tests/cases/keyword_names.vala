@@ -11,3 +11,24 @@ public class KeywordNames : Object {
         var d = maybe ? .child ? .name;
     }
 }
+
+namespace throws {
+    enum Kind { signal, async, 3D, 3DES_CBC }
+}
+
+void keyword_variables(int @lock, int[] @signal, Func @if) {
+    foreach (var sealed in list) {}
+    foreach (string in in list) {}
+    lock = 2;
+    lock++;
+    lock (lock);
+    lock (this) { lock += signal[0] / 2 / lock; }
+    signal[0] = 1;
+    if ();
+    if (lock > 1) return = 2; else delete++;
+    do = 1;
+    do do++; while (do < 3);
+    return++;
+    return ++lock;
+    call(signal: 1, out lock, Kind.3D);
+}

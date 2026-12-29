@@ -62,3 +62,5 @@ public interface Serializable : Object {
         return serialize();
     }
 }
+
+public void array_params(out unowned size_t offsets[4], int b[2], int c[] = {});

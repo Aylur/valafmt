@@ -1,6 +1,5 @@
 ---
 source: tests/format.rs
-assertion_line: 20
 expression: out
 input_file: tests/cases/comments.vala
 ---
@@ -29,4 +28,25 @@ public class Doc : Object {
     private void empty_with_comment() {
         // only a comment inside
     }
+}
+
+void before_continuation_keywords() {
+    if (a) {} // line
+    else if (b) {}
+    // own line
+    else {} /* block */
+
+    if (a) {} /* inline */ else {}
+
+    if (a) {} // first
+    // second
+    else {}
+
+    do {} // line
+    while (a);
+
+    try {} // one
+    catch (Error e) {} // two
+    catch {} // three
+    finally {} // four
 }

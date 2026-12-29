@@ -82,6 +82,20 @@ fn number_member_access_is_not_a_real() {
 }
 
 #[test]
+fn identifiers_starting_with_a_digit() {
+    use TokenKind::*;
+    for name in ["3DES_CBC", "24FPS", "0F1", "1LLx", "0xFFg", "0x"] {
+        assert_eq!(kinds(name), vec![Ident], "{name}");
+    }
+    for int in ["0xFFUL", "1LL", "10u"] {
+        assert_eq!(kinds(int), vec![IntLit], "{int}");
+    }
+    for real in ["1e10", "2.5E-3", "1.5f", "3F"] {
+        assert_eq!(kinds(real), vec![RealLit], "{real}");
+    }
+}
+
+#[test]
 fn regex_vs_division() {
     use TokenKind::*;
     assert_eq!(kinds("a / b"), vec![Ident, Slash, Ident]);
@@ -94,6 +108,16 @@ fn regex_vs_division() {
     assert_eq!(
         kinds("a[0] / b"),
         vec![Ident, LBracket, IntLit, RBracket, Slash, Ident]
+    );
+    assert_eq!(
+        kinds("signal / b / c"),
+        vec![
+            Kw(lexer::token::Keyword::Signal),
+            Slash,
+            Ident,
+            Slash,
+            Ident
+        ]
     );
     assert_eq!(
         kinds("return /x/;"),

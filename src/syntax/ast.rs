@@ -286,6 +286,7 @@ pub enum ParamKind {
     Typed {
         ty: Type,
         name: Token,
+        array: Option<CArraySuffix>,
         default: Option<(Token, Expr)>,
     },
 }

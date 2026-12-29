@@ -634,10 +634,16 @@ fn param_doc(p: &Param) -> Doc {
     out.push(modifiers_doc(&p.modifiers));
     match &p.kind {
         ParamKind::Ellipsis(t) => out.push(tok(t)),
-        ParamKind::Typed { ty, name, default } => {
+        ParamKind::Typed {
+            ty,
+            name,
+            array,
+            default,
+        } => {
             out.push(type_doc(ty));
             out.push(sp());
             out.push(tok(name));
+            out.push(c_array_doc(array));
             if let Some((eq, e)) = default {
                 out.push(sp());
                 out.push(tok(eq));

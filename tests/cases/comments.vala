@@ -23,3 +23,35 @@ public class Doc : Object {
         // only a comment inside
     }
 }
+
+void before_continuation_keywords() {
+    if (a) {
+    } // line
+    else if (b) {
+    }
+    // own line
+    else {
+    } /* block */
+
+    if (a) {
+    } /* inline */ else {}
+
+    if (a) {
+    } // first
+
+    // second
+    else {}
+
+    do {
+    } // line
+    while (a);
+
+    try {
+    } // one
+    catch (Error e) {
+    } // two
+    catch {
+    } // three
+    finally {
+    } // four
+}

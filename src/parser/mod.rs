@@ -33,9 +33,9 @@ pub struct Parser {
 use Keyword as Kw;
 use TokenKind as K;
 
-/// Keywords that may appear where an identifier is expected (member names,
-/// parameter names, etc.). valac requires `@` escaping for some of these, but
-/// accepting them loosely costs a formatter nothing.
+/// Keywords that read as identifiers even where they could start a type or a
+/// lambda. Positions that can only hold a name accept every keyword, see
+/// `at_name`.
 const CONTEXTUAL: &[Keyword] = &[
     Kw::Get,
     Kw::Set,
@@ -120,14 +120,39 @@ impl Parser {
     /// Is the current token an identifier (including contextual keywords)?
     fn at_ident(&self) -> bool {
         match self.kind() {
-            K::Ident => true,
             K::Kw(kw) => CONTEXTUAL.contains(&kw),
+            _ => self.nth_is_name(0),
+        }
+    }
+
+    /// Can the token be a name where nothing but a name is allowed? Follows
+    /// valac's `skip_identifier`: any keyword, and number literals such as `3D`
+    /// that end in a letter.
+    fn nth_is_name(&self, n: usize) -> bool {
+        let t = self.nth(n);
+        match t.kind {
+            K::Ident | K::Kw(_) => true,
+            K::IntLit | K::RealLit => {
+                t.text.ends_with(|c: char| c.is_ascii_alphabetic()) && !t.text.contains('.')
+            }
             _ => false,
         }
     }
 
+    fn at_name(&self) -> bool {
+        self.nth_is_name(0)
+    }
+
     fn expect_ident(&mut self) -> PResult<Token> {
-        if self.at_ident() {
+        self.expect_name_if(self.at_ident())
+    }
+
+    fn expect_name(&mut self) -> PResult<Token> {
+        self.expect_name_if(self.at_name())
+    }
+
+    fn expect_name_if(&mut self, accept: bool) -> PResult<Token> {
+        if accept {
             Ok(self.bump())
         } else {
             self.error(format!("expected identifier, found `{}`", self.describe()))
@@ -260,7 +285,7 @@ impl Parser {
         match self.kind() {
             K::Kw(Kw::Namespace) => {
                 let namespace_kw = self.bump();
-                let name = self.parse_qualified_name()?;
+                let name = self.parse_declared_name()?;
                 let body = self.parse_decl_body()?;
                 Ok(MemberKind::Namespace(NamespaceDecl {
                     modifiers,
@@ -276,7 +301,7 @@ impl Parser {
             K::Kw(Kw::Delegate) => {
                 let delegate_kw = self.bump();
                 let return_type = self.parse_type()?;
-                let name = self.parse_qualified_name()?;
+                let name = self.parse_declared_name()?;
                 let type_params = self.parse_opt_type_params()?;
                 let l_paren = self.expect(K::LParen, "`(`")?;
                 let params = self.parse_params()?;
@@ -299,7 +324,7 @@ impl Parser {
             K::Kw(Kw::Signal) => {
                 let signal_kw = self.bump();
                 let return_type = self.parse_type()?;
-                let name = self.expect_ident()?;
+                let name = self.expect_name()?;
                 let l_paren = self.expect(K::LParen, "`(`")?;
                 let params = self.parse_params()?;
                 let r_paren = self.expect(K::RParen, "`)`")?;
@@ -326,7 +351,7 @@ impl Parser {
             }
             K::Tilde => {
                 let tilde = self.bump();
-                let name = self.expect_ident()?;
+                let name = self.expect_name()?;
                 let l_paren = self.expect(K::LParen, "`(`")?;
                 let r_paren = self.expect(K::RParen, "`)`")?;
                 let body = self.parse_block()?;
@@ -342,7 +367,7 @@ impl Parser {
             K::Kw(Kw::Const) => {
                 let const_kw = self.bump();
                 let ty = self.parse_type()?;
-                let name = self.expect_ident()?;
+                let name = self.expect_name()?;
                 let array = self.parse_opt_c_array()?;
                 let init = match self.eat(K::Assign) {
                     Some(eq) => Some((eq, self.parse_expr()?)),
@@ -390,22 +415,7 @@ impl Parser {
         }
 
         let ty = self.parse_type()?;
-        // A keyword followed by a disambiguating token reads as a member
-        // name: `public void foreach (...)`, `public PhotoID ref;`,
-        // `public string namespace { get; }`.
-        let name = if !self.at_ident()
-            && matches!(self.kind(), K::Kw(_))
-            && matches!(
-                self.nth_kind(1),
-                K::LParen | K::Semicolon | K::Assign | K::LBracket | K::LBrace
-            ) {
-            QualifiedName {
-                global: None,
-                parts: vec![self.bump()],
-            }
-        } else {
-            self.parse_qualified_name()?
-        };
+        let name = self.parse_declared_name()?;
         match self.kind() {
             K::LParen | K::Lt => {
                 let type_params = self.parse_opt_type_params()?;
@@ -517,10 +527,10 @@ impl Parser {
     fn parse_using(&mut self) -> PResult<UsingDirective> {
         let using_kw = self.bump();
         let mut names = Punctuated::new();
-        names.items.push(self.parse_qualified_name()?);
+        names.items.push(self.parse_declared_name()?);
         while let Some(comma) = self.eat(K::Comma) {
             names.commas.push(comma);
-            names.items.push(self.parse_qualified_name()?);
+            names.items.push(self.parse_declared_name()?);
         }
         let semicolon = self.expect(K::Semicolon, "`;`")?;
         Ok(UsingDirective {
@@ -532,7 +542,7 @@ impl Parser {
 
     fn parse_type_decl(&mut self, modifiers: Vec<Token>) -> PResult<TypeDecl> {
         let keyword = self.bump();
-        let name = self.parse_qualified_name()?;
+        let name = self.parse_declared_name()?;
         let type_params = self.parse_opt_type_params()?;
         let base = if self.at(K::Colon) {
             let colon = self.bump();
@@ -560,7 +570,7 @@ impl Parser {
     fn parse_enum_decl(&mut self, modifiers: Vec<Token>) -> PResult<MemberKind> {
         let is_enum = self.at_kw(Kw::Enum);
         let keyword = self.bump();
-        let name = self.parse_qualified_name()?;
+        let name = self.parse_declared_name()?;
         let base = if self.at(K::Colon) {
             let colon = self.bump();
             let mut types = Punctuated::new();
@@ -579,7 +589,7 @@ impl Parser {
             while self.at(K::LBracket) {
                 attributes.push(self.parse_attribute_list()?);
             }
-            let value_name = self.expect_ident()?;
+            let value_name = self.expect_name()?;
             let value = match self.eat(K::Assign) {
                 Some(eq) => Some((eq, self.parse_expr()?)),
                 None => None,
@@ -638,10 +648,10 @@ impl Parser {
         }
         let lt = self.bump();
         let mut params = Punctuated::new();
-        params.items.push(self.expect_ident()?);
+        params.items.push(self.expect_name()?);
         while let Some(comma) = self.eat(K::Comma) {
             params.commas.push(comma);
-            params.items.push(self.expect_ident()?);
+            params.items.push(self.expect_name()?);
         }
         let gt = self.expect(K::Gt, "`>`")?;
         Ok(Some(TypeParamList { lt, params, gt }))
@@ -723,15 +733,8 @@ impl Parser {
             });
         }
         let ty = self.parse_type()?;
-        // Keywords appear as parameter names in the wild (`bool delete`).
-        let name = if !self.at_ident()
-            && matches!(self.kind(), K::Kw(_))
-            && matches!(self.nth_kind(1), K::Comma | K::RParen | K::Assign)
-        {
-            self.bump()
-        } else {
-            self.expect_ident()?
-        };
+        let name = self.expect_name()?;
+        let array = self.parse_opt_c_array()?;
         let default = match self.eat(K::Assign) {
             Some(eq) => Some((eq, self.parse_expr()?)),
             None => None,
@@ -739,7 +742,12 @@ impl Parser {
         Ok(Param {
             attributes,
             modifiers,
-            kind: ParamKind::Typed { ty, name, default },
+            kind: ParamKind::Typed {
+                ty,
+                name,
+                array,
+                default,
+            },
         })
     }
 
@@ -749,13 +757,13 @@ impl Parser {
         let l_bracket = self.bump();
         let mut attrs = Punctuated::new();
         loop {
-            let name = self.expect_ident()?;
+            let name = self.expect_name()?;
             let args = if self.at(K::LParen) {
                 let l_paren = self.bump();
                 let mut list = Punctuated::new();
                 if !self.at(K::RParen) {
                     loop {
-                        let arg_name = self.expect_ident()?;
+                        let arg_name = self.expect_name()?;
                         let eq = self.expect(K::Assign, "`=`")?;
                         let value = self.parse_expr()?;
                         list.items.push(AttributeArg {
@@ -794,7 +802,20 @@ impl Parser {
 
     // -- names & types ------------------------------------------------------
 
+    /// A name in type position, where most keywords have another meaning.
     fn parse_qualified_name(&mut self) -> PResult<QualifiedName> {
+        self.parse_name_parts(Self::expect_ident)
+    }
+
+    /// The name a declaration introduces (or a `using` refers to).
+    fn parse_declared_name(&mut self) -> PResult<QualifiedName> {
+        self.parse_name_parts(Self::expect_name)
+    }
+
+    fn parse_name_parts(
+        &mut self,
+        expect_first: fn(&mut Self) -> PResult<Token>,
+    ) -> PResult<QualifiedName> {
         let global = if self.at_kw(Kw::Global) && self.nth_kind(1) == K::ColonColon {
             let g = self.bump();
             let cc = self.bump();
@@ -802,9 +823,9 @@ impl Parser {
         } else {
             None
         };
-        let mut parts = vec![self.expect_ident()?];
+        let mut parts = vec![expect_first(self)?];
         // After a `.` any keyword reads as a name part (`EmailFlags.with`).
-        while self.at(K::Dot) && matches!(self.nth_kind(1), K::Ident | K::Kw(_)) {
+        while self.at(K::Dot) && self.nth_is_name(1) {
             parts.push(self.bump()); // .
             parts.push(self.bump()); // ident
         }
@@ -926,7 +947,21 @@ impl Parser {
         })
     }
 
+    /// Follows valac's `parse_statement`: a statement keyword that doesn't
+    /// start a valid statement is a variable or method name (`lock = 2;`).
     fn parse_stmt(&mut self) -> PResult<Stmt> {
+        let save = self.pos;
+        let is_kw = matches!(self.kind(), K::Kw(_));
+        self.parse_stmt_kind().or_else(|err| {
+            if !is_kw {
+                return Err(err);
+            }
+            self.pos = save;
+            self.try_parse(Self::parse_expr_stmt).ok_or(err)
+        })
+    }
+
+    fn parse_stmt_kind(&mut self) -> PResult<Stmt> {
         match self.kind() {
             K::LBrace => Ok(Stmt::Block(self.parse_block()?)),
             K::Semicolon => Ok(Stmt::Empty(self.bump())),
@@ -1208,7 +1243,7 @@ impl Parser {
         let foreach_kw = self.bump();
         let l_paren = self.expect(K::LParen, "`(`")?;
         let ty = self.parse_local_decl_type()?;
-        let name = self.expect_ident()?;
+        let name = self.expect_name()?;
         let in_kw = self.expect_kw(Kw::In, "`in`")?;
         let expr = self.parse_expr()?;
         let r_paren = self.expect(K::RParen, "`)`")?;
@@ -1234,7 +1269,7 @@ impl Parser {
             let param = if self.at(K::LParen) {
                 let l_paren = self.bump();
                 let ty = self.parse_type()?;
-                let name = self.expect_ident()?;
+                let name = self.expect_name()?;
                 let r_paren = self.expect(K::RParen, "`)`")?;
                 Some(CatchParam {
                     l_paren,
@@ -1276,7 +1311,7 @@ impl Parser {
         // `with (var x = expr)` or `with (expr)`.
         let decl = self.try_parse(|p| {
             let ty = p.parse_local_decl_type()?;
-            let name = p.expect_ident()?;
+            let name = p.expect_name()?;
             let eq = p.expect(K::Assign, "`=`")?;
             Ok((ty, name, eq))
         });
@@ -1300,6 +1335,10 @@ impl Parser {
         if let Some(m) = self.try_parse(|p| p.parse_local_method()) {
             return Ok(Stmt::LocalMethod(m));
         }
+        self.parse_expr_stmt()
+    }
+
+    fn parse_expr_stmt(&mut self) -> PResult<Stmt> {
         let expr = self.parse_expr()?;
         let semicolon = self.expect(K::Semicolon, "`;`")?;
         Ok(Stmt::Expr { expr, semicolon })
@@ -1345,7 +1384,7 @@ impl Parser {
         // Commit test: a declaration has a name here (identifier, or a
         // keyword used as one — `OutputStream out;`) followed by `=`, `;`,
         // `,`, or a C-style array suffix `[`.
-        if !matches!(self.kind(), K::Ident | K::Kw(_)) {
+        if !self.at_name() {
             return self.error("not a declaration");
         }
         if !matches!(
@@ -1356,7 +1395,7 @@ impl Parser {
         }
         let mut declarators = Punctuated::new();
         loop {
-            let name = if matches!(self.kind(), K::Ident | K::Kw(_)) {
+            let name = if self.at_name() {
                 self.bump()
             } else {
                 return self.error("expected variable name");
@@ -1828,7 +1867,7 @@ impl Parser {
                 K::Question if self.nth_kind(1) == K::Dot => {
                     let op = self.bump();
                     let op2 = Some(self.bump());
-                    let name = if matches!(self.kind(), K::Ident | K::Kw(_)) {
+                    let name = if self.at_name() {
                         self.bump()
                     } else {
                         return self
@@ -1846,7 +1885,7 @@ impl Parser {
                     let op = self.bump();
                     // After `.` any keyword reads unambiguously as a member
                     // name (`list.foreach`, `object.get`, ...).
-                    let name = if matches!(self.kind(), K::Ident | K::Kw(_)) {
+                    let name = if self.at_name() {
                         self.bump()
                     } else {
                         return self
@@ -2017,7 +2056,7 @@ impl Parser {
                 }
                 _ => None,
             };
-            let name = if self.at_ident() && self.nth_kind(1) == K::Colon {
+            let name = if self.at_name() && self.nth_kind(1) == K::Colon {
                 let n = self.bump();
                 let colon = self.bump();
                 Some((n, colon))
@@ -2056,14 +2095,13 @@ impl Parser {
             K::Kw(Kw::Global) if self.nth_kind(1) == K::ColonColon => {
                 let global_kw = self.bump();
                 let colon_colon = self.bump();
-                let name = self.expect_ident()?;
+                let name = self.expect_name()?;
                 Ok(Expr::Global {
                     global_kw,
                     colon_colon,
                     name,
                 })
             }
-            K::Kw(kw) if CONTEXTUAL.contains(&kw) => Ok(Expr::Atom(self.bump())),
             K::LParen => {
                 let l_paren = self.bump();
                 let expr = self.parse_expr()?;
@@ -2126,42 +2164,9 @@ impl Parser {
                     r_paren,
                 })
             }
-            // Last resort: any other keyword reads as a plain identifier when
-            // the next token can only *continue* an expression
-            // (`if (delete)`, `out != null`, `ref()`, `namespace(cmd, args)`).
-            K::Kw(_)
-                if matches!(
-                    self.nth_kind(1),
-                    K::RParen
-                        | K::Comma
-                        | K::Semicolon
-                        | K::RBracket
-                        | K::Dot
-                        | K::Assign
-                        | K::LParen
-                        | K::Eq
-                        | K::NotEq
-                        | K::LtEq
-                        | K::GtEq
-                        | K::Plus
-                        | K::Minus
-                        | K::Star
-                        | K::Slash
-                        | K::Percent
-                        | K::AmpAmp
-                        | K::PipePipe
-                        | K::QuestionQuestion
-                        | K::QuestionDot
-                        | K::Question
-                        | K::Arrow
-                        | K::Colon
-                        | K::Kw(Kw::In)
-                        | K::Kw(Kw::Is)
-                        | K::Kw(Kw::As)
-                ) =>
-            {
-                Ok(Expr::Atom(self.bump()))
-            }
+            // As in valac, any other keyword reads as a plain identifier. Real
+            // statements never get here: `parse_stmt` tries them first.
+            K::Kw(_) => Ok(Expr::Atom(self.bump())),
             _ => self.error(format!("expected expression, found `{}`", self.describe())),
         }
     }

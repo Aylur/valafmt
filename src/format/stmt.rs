@@ -1,10 +1,12 @@
 //! Statement formatting.
 
 use super::expr::expr_doc;
-use super::trivia::{blank_line_before, leading_parts, tok, token_text, trailing_docs};
+use super::trivia::{
+    blank_line_before, has_leading_pieces, leading_parts, tok, token_text, trailing_docs,
+};
 use super::{assign_rhs_doc, type_doc};
 use crate::doc::{self, Doc};
-use crate::lexer::token::Token;
+use crate::lexer::token::{Token, TriviaKind};
 use crate::syntax::ast::*;
 
 fn sp() -> Doc {
@@ -37,6 +39,22 @@ pub fn block_doc(b: &Block) -> Doc {
         token_text(&b.r_brace),
         doc::concat(trailing_docs(&b.r_brace.trailing)),
     ])
+}
+
+/// Separator between a block and the keyword continuing its statement
+/// (`} else`, `} catch`, `} finally`, `} while`). Comments between the two keep
+/// their own line: a line comment would otherwise swallow the keyword.
+fn continuation_sep(b: &Block, keyword: &Token) -> Doc {
+    let has_line_comment = b
+        .r_brace
+        .trailing
+        .iter()
+        .any(|tr| tr.kind == TriviaKind::LineComment);
+    if has_line_comment || has_leading_pieces(keyword) {
+        doc::hardline()
+    } else {
+        sp()
+    }
 }
 
 /// `(cond)` with soft breaking inside the parens.
@@ -103,7 +121,9 @@ pub fn stmt_doc(s: &Stmt) -> Doc {
         ),
         Stmt::DoWhile(d) => {
             let body = match &*d.body {
-                Stmt::Block(b) => doc::concat(vec![sp(), block_doc(b), sp()]),
+                Stmt::Block(b) => {
+                    doc::concat(vec![sp(), block_doc(b), continuation_sep(b, &d.while_kw)])
+                }
                 other => doc::concat(vec![
                     doc::group(doc::indent(doc::concat(vec![doc::line(), stmt_doc(other)]))),
                     doc::hardline(),
@@ -265,14 +285,12 @@ fn if_doc(i: &IfStmt) -> Doc {
         sp(),
         paren_cond(&i.l_paren, &i.cond, &i.r_paren),
     ]);
-    let then_is_block = matches!(&*i.then, Stmt::Block(_));
     let mut out = vec![with_body(header, &i.then)];
     if let Some(els) = &i.else_branch {
-        if then_is_block {
-            out.push(sp());
-        } else {
-            out.push(doc::hardline());
-        }
+        out.push(match &*i.then {
+            Stmt::Block(b) => continuation_sep(b, &els.else_kw),
+            _ => doc::hardline(),
+        });
         out.push(tok(&els.else_kw));
         match &*els.body {
             Stmt::If(nested) => {
@@ -401,8 +419,10 @@ fn switch_doc(sw: &SwitchStmt) -> Doc {
 
 fn try_doc(t: &TryStmt) -> Doc {
     let mut out = vec![tok(&t.try_kw), sp(), block_doc(&t.body)];
+    let mut prev = &t.body;
     for c in &t.catches {
-        out.push(sp());
+        out.push(continuation_sep(prev, &c.catch_kw));
+        prev = &c.body;
         out.push(tok(&c.catch_kw));
         if let Some(p) = &c.param {
             out.push(sp());
@@ -416,7 +436,7 @@ fn try_doc(t: &TryStmt) -> Doc {
         out.push(block_doc(&c.body));
     }
     if let Some(f) = &t.finally {
-        out.push(sp());
+        out.push(continuation_sep(prev, &f.finally_kw));
         out.push(tok(&f.finally_kw));
         out.push(sp());
         out.push(block_doc(&f.body));

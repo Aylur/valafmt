@@ -20,6 +20,10 @@ pub fn lex(src: &str) -> LexResult {
     Lexer::new(src).run()
 }
 
+fn is_ident_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
 struct Lexer<'a> {
     cur: Cursor<'a>,
     src: &'a str,
@@ -526,7 +530,7 @@ impl<'a> Lexer<'a> {
 
     fn scan_ident(&mut self, escaped: bool) -> TokenKind {
         let start = self.cur.pos();
-        while matches!(self.cur.peek(), b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_') {
+        while is_ident_char(self.cur.peek()) {
             self.cur.bump();
         }
         if escaped {
@@ -541,91 +545,61 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Follows valac's `read_number`: a number that runs into further
+    /// identifier characters is an identifier (`3DES_CBC`, `0F1`), unless it
+    /// has a fraction or exponent. Names that are also complete literals (`3D`)
+    /// stay numbers here; the parser accepts them as names.
     fn scan_number(&mut self) -> TokenKind {
-        // Identifier-like names that start with digits appear in real code
-        // (`GDesktop.ClockFormat.24H`, enum value `24HR`): if the digits run
-        // into identifier characters that don't form a numeric literal, lex
-        // the whole run as an identifier.
+        let mut kind = TokenKind::IntLit;
+        if self.cur.peek() == b'0'
+            && matches!(self.cur.peek_at(1), b'x' | b'X')
+            && self.cur.peek_at(2).is_ascii_hexdigit()
         {
-            let mut n = 0;
-            while self.cur.peek_at(n).is_ascii_digit() {
-                n += 1;
-            }
-            let next = self.cur.peek_at(n);
-            let is_identish = matches!(next, b'a'..=b'z' | b'A'..=b'Z' | b'_')
-                && !matches!(
-                    next,
-                    b'x' | b'X'
-                        | b'e'
-                        | b'E'
-                        | b'u'
-                        | b'U'
-                        | b'l'
-                        | b'L'
-                        | b'f'
-                        | b'F'
-                        | b'd'
-                        | b'D'
-                );
-            if is_identish {
-                while matches!(
-                    self.cur.peek(),
-                    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_'
-                ) {
-                    self.cur.bump();
-                }
-                return TokenKind::Ident;
-            }
-        }
-        if self.cur.peek() == b'0' && matches!(self.cur.peek_at(1), b'x' | b'X') {
             self.cur.bump();
             self.cur.bump();
             while self.cur.peek().is_ascii_hexdigit() {
                 self.cur.bump();
             }
-            self.scan_int_suffix();
-            return TokenKind::IntLit;
+        } else {
+            self.scan_digits();
         }
-        while self.cur.peek().is_ascii_digit() {
-            self.cur.bump();
-        }
-        let mut real = false;
         if self.cur.peek() == b'.' && self.cur.peek_at(1).is_ascii_digit() {
-            real = true;
+            kind = TokenKind::RealLit;
             self.cur.bump();
-            while self.cur.peek().is_ascii_digit() {
-                self.cur.bump();
-            }
+            self.scan_digits();
         }
         if matches!(self.cur.peek(), b'e' | b'E') {
-            let mut n = 1;
-            if matches!(self.cur.peek_at(1), b'+' | b'-') {
-                n = 2;
-            }
-            if self.cur.peek_at(n).is_ascii_digit() {
-                real = true;
-                for _ in 0..n {
-                    self.cur.bump();
-                }
-                while self.cur.peek().is_ascii_digit() {
-                    self.cur.bump();
-                }
-            }
-        }
-        if matches!(self.cur.peek(), b'f' | b'F' | b'd' | b'D') {
+            kind = TokenKind::RealLit;
             self.cur.bump();
-            return TokenKind::RealLit;
+            if matches!(self.cur.peek(), b'+' | b'-') {
+                self.cur.bump();
+            }
+            self.scan_digits();
         }
-        if real {
-            TokenKind::RealLit
-        } else {
-            self.scan_int_suffix();
-            TokenKind::IntLit
+        let can_be_ident = kind == TokenKind::IntLit;
+        match self.cur.peek() {
+            b'f' | b'F' | b'd' | b'D' => {
+                self.cur.bump();
+                kind = TokenKind::RealLit;
+            }
+            b'u' | b'U' | b'l' | b'L' if can_be_ident => {
+                while matches!(self.cur.peek(), b'u' | b'U' | b'l' | b'L') {
+                    self.cur.bump();
+                }
+            }
+            _ => {}
         }
+        if can_be_ident && is_ident_char(self.cur.peek()) {
+            while is_ident_char(self.cur.peek()) {
+                self.cur.bump();
+            }
+            return TokenKind::Ident;
+        }
+        kind
     }
 
-    fn scan_int_suffix(&mut self) {
-        while matches!(self.cur.peek(), b'u' | b'U' | b'l' | b'L') {
+    fn scan_digits(&mut self) {
+        while self.cur.peek().is_ascii_digit() {
             self.cur.bump();
         }
     }

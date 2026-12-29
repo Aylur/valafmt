@@ -1,6 +1,5 @@
 ---
 source: tests/format.rs
-assertion_line: 20
 expression: out
 input_file: tests/cases/misc.vala
 ---
@@ -68,3 +67,5 @@ public interface Serializable : Object {
         return serialize();
     }
 }
+
+public void array_params(out unowned size_t offsets[4], int b[2], int c[] = {});

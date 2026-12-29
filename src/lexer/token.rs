@@ -239,6 +239,11 @@ impl TokenKind {
     /// rather than the start of a regex literal.
     pub fn can_end_expression(self) -> bool {
         use TokenKind::*;
+        // As in valac, `return` is the only keyword a regex can follow; the
+        // others may be names (`signal / 2`).
+        if let Kw(kw) = self {
+            return kw != Keyword::Return;
+        }
         matches!(
             self,
             Ident
@@ -253,15 +258,6 @@ impl TokenKind {
                 | RBracket
                 | PlusPlus
                 | MinusMinus
-                | Kw(Keyword::This)
-                | Kw(Keyword::Base)
-                | Kw(Keyword::True)
-                | Kw(Keyword::False)
-                | Kw(Keyword::Null)
-                | Kw(Keyword::Value)
-                | Kw(Keyword::Get)
-                | Kw(Keyword::Set)
-                | Kw(Keyword::Default)
         )
     }
 }
